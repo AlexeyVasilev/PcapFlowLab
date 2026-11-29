@@ -3377,6 +3377,20 @@ AdvancedFlowFilterTextFormatResult format_advanced_flow_filter_text(const Advanc
         );
     }
 
+    const auto has_valid_non_terminal_scopes = [](const auto& predicates) {
+        return std::all_of(predicates.begin(), predicates.end(), [](const auto& predicate) {
+            return !format_non_terminal_ip_scope_token(predicate.scope).empty();
+        });
+    };
+    if (!has_valid_non_terminal_scopes(spec.non_terminal_ip.ipv4_include) ||
+        !has_valid_non_terminal_scopes(spec.non_terminal_ip.ipv4_exclude)) {
+        return make_format_error("non_terminal_ip", "Spec contains an unrepresentable non-terminal IPv4 scope.");
+    }
+    if (!has_valid_non_terminal_scopes(spec.non_terminal_ip.ipv6_include) ||
+        !has_valid_non_terminal_scopes(spec.non_terminal_ip.ipv6_exclude)) {
+        return make_format_error("non_terminal_ip", "Spec contains an unrepresentable non-terminal IPv6 scope.");
+    }
+
     const auto non_terminal_scopes = std::array {
         AdvancedFlowFilterNonTerminalIpScope::outer,
         AdvancedFlowFilterNonTerminalIpScope::intermediate,

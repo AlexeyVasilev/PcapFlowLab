@@ -1950,6 +1950,7 @@ void expect_statistics_report_ip_context_cli_raw_and_index() {
 
     const auto corrupt_index_path = std::filesystem::temp_directory_path() / "pfl_cli_context_bad_detail.idx";
     const auto corrupt_report_path = std::filesystem::temp_directory_path() / "pfl_cli_context_bad_detail.md";
+    std::filesystem::remove(corrupt_index_path);
     std::filesystem::remove(corrupt_report_path);
     PFL_REQUIRE(std::filesystem::copy_file(index_path, corrupt_index_path,
         std::filesystem::copy_options::overwrite_existing));

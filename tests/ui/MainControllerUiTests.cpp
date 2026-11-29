@@ -7191,6 +7191,52 @@ int main(int argc, char* argv[]) {
         UI_EXPECT(model->visibleFlowCount() == 1);
     });
 
+    run_ui_section("advanced_flow_filter_unavailable_status_cleanup", [&]() {
+        using namespace pfl::session_detail;
+
+        MainController controller {};
+        controller.setIgnoreNonTerminalIpEndpointsWhenGroupingFlows(true);
+        const auto capture_path = ui_test_root() / "data" / "parsing" / "ip_encapsulation"
+            / "12_nested_ipv4_in_ipv4_in_ipv4_udp.pcap";
+        UI_REQUIRE(open_capture_and_wait(app, controller, capture_path));
+        controller.useAdvancedFlowFilter();
+
+        AdvancedFlowFilterDocument unavailable_document {};
+        unavailable_document.configured_spec.non_terminal_ip.ipv4_include.push_back({
+            .scope = AdvancedFlowFilterNonTerminalIpScope::outer,
+            .value = ipv4(192, 0, 2, 60),
+        });
+        const auto expect_unavailable = [&]() {
+            controller.applyAdvancedFlowFilterDocument(unavailable_document);
+            UI_EXPECT(controller.statusIsError());
+            UI_EXPECT(controller.statusText().startsWith(QStringLiteral("Advanced filter")));
+            UI_EXPECT(controller.statusText().contains(QStringLiteral(
+                "non-terminal IP metadata was not retained")));
+            UI_EXPECT(controller.statusText().contains(QStringLiteral(
+                "ignored when this capture was imported")));
+        };
+
+        expect_unavailable();
+        AdvancedFlowFilterDocument terminal_document {};
+        terminal_document.configured_spec.addresses.ipv4_include.push_back({
+            .scope = AdvancedFlowFilterEndpointScope::either_endpoint,
+            .value = ipv4(203, 0, 113, 60),
+        });
+        controller.applyAdvancedFlowFilterDocument(terminal_document);
+        UI_EXPECT(!controller.statusIsError());
+        UI_EXPECT(controller.statusText().isEmpty());
+
+        expect_unavailable();
+        controller.applyAdvancedFlowFilterDocument({});
+        UI_EXPECT(!controller.statusIsError());
+        UI_EXPECT(controller.statusText().isEmpty());
+
+        expect_unavailable();
+        controller.useSimpleFlowFilter();
+        UI_EXPECT(!controller.statusIsError());
+        UI_EXPECT(controller.statusText().isEmpty());
+    });
+
     run_ui_section("advanced_flow_filter_settings_editor_traffic", [&]() {
         using TrafficMetric = pfl::AdvancedFlowFilterEditorModel::AdvancedFlowFilterTrafficMetric;
         using TrafficUnit = pfl::AdvancedFlowFilterEditorModel::AdvancedFlowFilterTrafficUnit;

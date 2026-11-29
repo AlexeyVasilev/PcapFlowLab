@@ -4082,6 +4082,33 @@ void run_non_terminal_ip_text_filter_tests() {
         );
     }
 
+    {
+        const auto invalid_scope = static_cast<AdvancedFlowFilterNonTerminalIpScope>(3);
+        const auto expect_invalid_scope = [](const session_detail::AdvancedFlowFilterDocument& document) {
+            const auto formatted = session_detail::format_advanced_flow_filter_text(document);
+            PFL_EXPECT(formatted.status == AdvancedFlowFilterTextFormatStatus::unrepresentable_spec);
+            PFL_EXPECT(formatted.text.empty());
+            PFL_REQUIRE(formatted.issue.has_value());
+            PFL_EXPECT(formatted.issue->category == "non_terminal_ip");
+        };
+        session_detail::AdvancedFlowFilterDocument document {};
+        document.configured_spec.non_terminal_ip.ipv4_include.push_back({
+            .scope = invalid_scope, .value = ipv4(192, 0, 2, 60),
+        });
+        expect_invalid_scope(document);
+        document.configured_spec.non_terminal_ip.ipv4_include.clear();
+        document.configured_spec.non_terminal_ip.ipv4_exclude.push_back({
+            .scope = invalid_scope, .value = ipv4(192, 0, 2, 60),
+        });
+        expect_invalid_scope(document);
+        document.configured_spec.non_terminal_ip.ipv4_exclude.clear();
+        document.configured_spec.non_terminal_ip.ipv6_include.push_back({.scope = invalid_scope});
+        expect_invalid_scope(document);
+        document.configured_spec.non_terminal_ip.ipv6_include.clear();
+        document.configured_spec.non_terminal_ip.ipv6_exclude.push_back({.scope = invalid_scope});
+        expect_invalid_scope(document);
+    }
+
     expect_parse_status(
         "format_version = 3\n"
         "section.non_terminal_ip.enabled = maybe\n",
@@ -4880,10 +4907,15 @@ void run_frontend_structured_document_tests() {
             PFL_EXPECT(invalid.update_issue->group == "include");
             PFL_EXPECT(invalid.update_issue->row_index == std::optional<std::size_t> {2U});
             PFL_EXPECT(invalid.update_issue->field_id == field_id);
+            if (row.address_text.find_first_of("#\r\n") != std::string::npos ||
+                row.prefix_text.find_first_of("#\r\n") != std::string::npos) {
+                PFL_EXPECT(invalid.update_issue->message.find("comment or line-break") != std::string::npos);
+            }
             PFL_REQUIRE(invalid.document.has_value());
             PFL_EXPECT(invalid.document->canonical_text == saved_text);
             PFL_EXPECT(invalid.document->non_terminal_ip.include.size() == 2U);
             PFL_EXPECT(invalid.document->non_terminal_ip.exclude.size() == 1U);
+            PFL_EXPECT(invalid.document->flow_protocol.include.empty());
             PFL_EXPECT(changed.first.document->canonical_text == saved_text);
             const auto preserved = adapter.parse_advanced_flow_filter_structured_document(saved_text);
             PFL_REQUIRE(preserved.document.has_value());
@@ -4895,6 +4927,12 @@ void run_frontend_structured_document_tests() {
         expect_invalid_row(make_ip_row("outer", false, "300.1.2.3", ""), "address_text");
         expect_invalid_row(make_ip_row("any", true, "2001:db8::", "129"), "prefix_text");
         expect_invalid_row(make_ip_row("outer", true, "192.0.2.0", ""), "prefix_text");
+        expect_invalid_row(make_ip_row("outer", true, "192.0.2.60 #note", "24"), "address_text");
+        expect_invalid_row(make_ip_row("outer", false, "192.0.2.60 #note", ""), "address_text");
+        expect_invalid_row(make_ip_row("intermediate", true, "192.0.2.60",
+            "24\nflow_protocol.include = udp"), "prefix_text");
+        expect_invalid_row(make_ip_row("any", true, "192.0.2.60\r\nflow_protocol.include = udp",
+            "24"), "address_text");
 
         draft = *changed.first.document;
         draft.non_terminal_ip.enabled = false;
@@ -5389,6 +5427,36 @@ void run_frontend_structured_document_tests() {
         PFL_EXPECT(invalid.update_issue->group == "include");
         PFL_EXPECT(invalid.update_issue->row_index == std::optional<std::size_t> {0U});
         PFL_EXPECT(invalid.update_issue->field_id == "prefix_text");
+    }
+
+    {
+        const auto baseline = adapter.parse_advanced_flow_filter_structured_document(
+            "format_version = 3\nip.a.include = 192.0.2.60\n");
+        PFL_REQUIRE(baseline.document.has_value());
+        const auto canonical_text = baseline.document->canonical_text;
+        const auto expect_rejected = [&](const FrontendAdvancedFlowFilterIpAddressRowDto& row,
+                                         const std::string_view field_id) {
+            auto draft = *baseline.document;
+            draft.ip_addresses.include = {row};
+            const auto invalid = adapter.apply_advanced_flow_filter_structured_document(canonical_text, draft);
+            PFL_EXPECT(invalid.status == FrontendAdvancedFlowFilterStructuredDocumentStatus::invalid_document_update);
+            PFL_REQUIRE(invalid.update_issue.has_value());
+            PFL_EXPECT(invalid.update_issue->section_id == "ip_addresses");
+            PFL_EXPECT(invalid.update_issue->group == "include");
+            PFL_EXPECT(invalid.update_issue->row_index == std::optional<std::size_t> {0U});
+            PFL_EXPECT(invalid.update_issue->field_id == field_id);
+            PFL_EXPECT(invalid.update_issue->message.find("comment or line-break") != std::string::npos);
+            PFL_REQUIRE(invalid.document.has_value());
+            PFL_EXPECT(invalid.document->canonical_text == canonical_text);
+            PFL_REQUIRE(invalid.document->ip_addresses.include.size() == 1U);
+            PFL_EXPECT(invalid.document->ip_addresses.include[0].address_text == "192.0.2.60");
+            PFL_EXPECT(invalid.document->flow_protocol.include.empty());
+        };
+        expect_rejected(make_ip_row("either", true, "192.0.2.60 #note", "24"), "address_text");
+        expect_rejected(make_ip_row("a", false, "192.0.2.60\nflow_protocol.include = udp", ""),
+            "address_text");
+        expect_rejected(make_ip_row("b", true, "192.0.2.60", "24\r\nflow_protocol.include = udp"),
+            "prefix_text");
     }
 
     {

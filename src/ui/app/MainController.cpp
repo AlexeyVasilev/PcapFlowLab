@@ -7808,7 +7808,8 @@ void MainController::refreshAdvancedFlowFilter() {
         flow_model_.clearAdvancedFilterFlowIndices();
         setStatusText(
             QStringLiteral(
-                "Non-terminal IP metadata was not retained because it was ignored when this capture was imported."
+                "Advanced filter could not be applied because non-terminal IP metadata was not retained; "
+                "it was ignored when this capture was imported."
             ),
             true
         );

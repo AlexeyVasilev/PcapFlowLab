@@ -2374,6 +2374,26 @@ bool decode_port_rows(
     return true;
 }
 
+bool validate_ip_editor_field_text(
+    const std::string_view value,
+    const std::string_view section_id,
+    const std::string_view group,
+    const std::size_t row_index,
+    const std::string_view field_id,
+    FrontendAdvancedFlowFilterStructuredDocumentResult& result
+) {
+    if (value.find_first_of("#\r\n") == std::string_view::npos) {
+        return true;
+    }
+    set_invalid_update_issue(
+        result, section_id, group, {}, row_index, field_id,
+        field_id == "prefix_text"
+            ? "Prefix must not contain comment or line-break characters."
+            : "Address must not contain comment or line-break characters."
+    );
+    return false;
+}
+
 bool decode_ip_rows(
     const std::vector<FrontendAdvancedFlowFilterIpAddressRowDto>& rows,
     const std::string_view group,
@@ -2429,6 +2449,13 @@ bool decode_ip_rows(
                 return false;
             }
             predicate_value = row.address_text + "/" + row.prefix_text;
+        }
+
+        if (!validate_ip_editor_field_text(
+                row.address_text, section_id, group, row_index, "address_text", result) ||
+            (row.subnet_enabled && !validate_ip_editor_field_text(
+                row.prefix_text, section_id, group, row_index, "prefix_text", result))) {
+            return false;
         }
 
         std::ostringstream text {};
@@ -2547,6 +2574,13 @@ bool decode_non_terminal_ip_rows(
                 return false;
             }
             predicate_value = row.address_text + "/" + row.prefix_text;
+        }
+
+        if (!validate_ip_editor_field_text(
+                row.address_text, section_id, group, row_index, "address_text", result) ||
+            (row.subnet_enabled && !validate_ip_editor_field_text(
+                row.prefix_text, section_id, group, row_index, "prefix_text", result))) {
+            return false;
         }
 
         std::ostringstream text {};
