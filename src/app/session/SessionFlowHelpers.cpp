@@ -1506,6 +1506,11 @@ std::vector<FlowIndex> resolve_context_protocol_path_summary_flow_indices(
         ancestor = &*parent;
     }
     std::reverse(context_prefix.begin(), context_prefix.end());
+    const auto selected_ip_count = std::count_if(
+        selected->path.layers().begin(), selected->path.layers().end(), [](const LayerKey& layer) {
+            return layer.kind == ProtocolLayerKind::ipv4 || layer.kind == ProtocolLayerKind::ipv6;
+        });
+    const bool terminal_ip_reached = static_cast<std::size_t>(selected_ip_count) > context_prefix.size();
 
     std::vector<FlowIndex> matching_indices {};
     visit_flows([&](const FlowIndex flow_index, const ProtocolPathId path_id,
@@ -1515,12 +1520,17 @@ std::vector<FlowIndex> resolve_context_protocol_path_summary_flow_indices(
             !std::equal(selected->path.begin(), selected->path.end(), path->begin())) {
             return;
         }
-        if (!context_prefix.empty()) {
-            const auto* context = context_registry.find(context_id);
-            if (context == nullptr || context->size() < context_prefix.size() ||
-                !std::equal(context_prefix.begin(), context_prefix.end(), context->begin())) {
-                return;
-            }
+        const auto* context = context_id == kEmptyNonTerminalIpContextId
+            ? nullptr : context_registry.find(context_id);
+        if (context_id != kEmptyNonTerminalIpContextId && context == nullptr) {
+            return;
+        }
+        const auto context_size = context == nullptr ? 0U : context->size();
+        if (context_size < context_prefix.size() ||
+            (terminal_ip_reached && context_size != context_prefix.size()) ||
+            (!context_prefix.empty() &&
+                !std::equal(context_prefix.begin(), context_prefix.end(), context->begin()))) {
+            return;
         }
         matching_indices.push_back(flow_index);
     });

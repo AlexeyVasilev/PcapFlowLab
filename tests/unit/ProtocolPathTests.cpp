@@ -2024,6 +2024,96 @@ void expect_ip_context_tree_resolves_intermediate_and_descendant_membership_on_d
     PFL_EXPECT(session.protocol_path_summary_flow_indices(kIdentityTreeIpContextMode, 9999U).empty());
 }
 
+void expect_ip_context_tree_terminal_membership_exhausts_context() {
+    CaptureSession session {};
+    auto& state = session.state();
+    const auto native_path_id = state.protocol_path_registry.intern(ProtocolPath {{
+        LayerKey::ethernet_ii(), LayerKey::ipv4(), LayerKey::udp(),
+    }});
+    const auto short_tunnel_path_id = state.protocol_path_registry.intern(ProtocolPath {{
+        LayerKey::ethernet_ii(), LayerKey::ipv4(), LayerKey::ipv4(), LayerKey::udp(),
+    }});
+    const auto deep_tunnel_path_id = state.protocol_path_registry.intern(ProtocolPath {{
+        LayerKey::ethernet_ii(), LayerKey::ipv4(), LayerKey::ipv4(), LayerKey::ipv4(), LayerKey::udp(),
+    }});
+    const auto outer_level = NonTerminalIpLevel::ipv4(
+        ipv4(192, 0, 2, 60), ipv4(198, 51, 100, 60));
+    const auto intermediate_level = NonTerminalIpLevel::ipv4(
+        ipv4(10, 60, 0, 10), ipv4(10, 60, 0, 20));
+    const auto outer_context_id = state.non_terminal_ip_context_registry.intern(
+        NonTerminalIpContext {{outer_level}});
+    const auto deep_context_id = state.non_terminal_ip_context_registry.intern(
+        NonTerminalIpContext {{outer_level, intermediate_level}});
+    const auto add_flow = [&](const ProtocolPathId path_id, const NonTerminalIpContextId context_id) {
+        auto& connection = state.ipv4_connections.get_or_create(ConnectionKeyV4 {
+            .first = EndpointKeyV4 {.addr = ipv4(203, 0, 113, 10), .port = 53600U},
+            .second = EndpointKeyV4 {.addr = ipv4(203, 0, 113, 20), .port = 443U},
+            .protocol = ProtocolId::udp,
+            .protocol_path_id = path_id,
+            .non_terminal_ip_context_id = context_id,
+        });
+        connection.has_flow_a = true;
+        connection.flow_a.packet_count = 1U;
+        connection.packet_count = 1U;
+        connection.total_bytes = 100U;
+    };
+    add_flow(native_path_id, kEmptyNonTerminalIpContextId);
+    add_flow(short_tunnel_path_id, outer_context_id);
+    add_flow(deep_tunnel_path_id, deep_context_id);
+
+    const auto connections = session_detail::list_connections(state);
+    PFL_REQUIRE(connections.size() == 3U);
+    std::optional<FlowIndex> native_index {};
+    std::optional<FlowIndex> short_index {};
+    std::optional<FlowIndex> deep_index {};
+    for (std::size_t index = 0U; index < connections.size(); ++index) {
+        PFL_REQUIRE(connections[index].ipv4 != nullptr);
+        const auto path_id = connections[index].ipv4->key.protocol_path_id;
+        if (path_id == native_path_id) {
+            native_index = static_cast<FlowIndex>(index);
+        } else if (path_id == short_tunnel_path_id) {
+            short_index = static_cast<FlowIndex>(index);
+        } else if (path_id == deep_tunnel_path_id) {
+            deep_index = static_cast<FlowIndex>(index);
+        }
+    }
+    PFL_REQUIRE(native_index.has_value());
+    PFL_REQUIRE(short_index.has_value());
+    PFL_REQUIRE(deep_index.has_value());
+
+    const auto summary = session.protocol_path_summary(kIdentityTreeIpContextMode);
+    PFL_REQUIRE(summary.status == ProtocolPathStatisticsStatus::ok);
+    PFL_EXPECT(summary.flow_index_pool.empty());
+    PFL_EXPECT(summary.node_membership_ranges.empty());
+    const auto* root = find_context_stats_row(summary, "EthernetII", "Ethernet II");
+    const auto* native_ip = find_context_stats_row(summary, "EthernetII -> IPv4", "IPv4");
+    const auto* outer = find_context_stats_row(summary, "EthernetII -> IPv4",
+        "IPv4 [192.0.2.60 <-> 198.51.100.60]");
+    const auto* short_terminal = find_context_stats_row(summary, "EthernetII -> IPv4 -> IPv4", "IPv4");
+    const auto* intermediate = find_context_stats_row(summary, "EthernetII -> IPv4 -> IPv4",
+        "IPv4 [10.60.0.10 <-> 10.60.0.20]");
+    const auto* short_udp = find_context_stats_row(summary, "EthernetII -> IPv4 -> IPv4 -> UDP", "UDP");
+    PFL_REQUIRE(root != nullptr);
+    PFL_REQUIRE(native_ip != nullptr);
+    PFL_REQUIRE(outer != nullptr);
+    PFL_REQUIRE(short_terminal != nullptr);
+    PFL_REQUIRE(intermediate != nullptr);
+    PFL_REQUIRE(short_udp != nullptr);
+    PFL_EXPECT(session.protocol_path_summary_flow_indices(kIdentityTreeIpContextMode, root->node_id).size() == 3U);
+    PFL_EXPECT(session.protocol_path_summary_flow_indices(kIdentityTreeIpContextMode, native_ip->node_id) ==
+        (std::vector<FlowIndex> {*native_index}));
+    const auto outer_members = session.protocol_path_summary_flow_indices(kIdentityTreeIpContextMode, outer->node_id);
+    PFL_EXPECT(outer_members.size() == 2U);
+    PFL_EXPECT(std::find(outer_members.begin(), outer_members.end(), *short_index) != outer_members.end());
+    PFL_EXPECT(std::find(outer_members.begin(), outer_members.end(), *deep_index) != outer_members.end());
+    PFL_EXPECT(session.protocol_path_summary_flow_indices(kIdentityTreeIpContextMode, short_terminal->node_id) ==
+        (std::vector<FlowIndex> {*short_index}));
+    PFL_EXPECT(session.protocol_path_summary_flow_indices(kIdentityTreeIpContextMode, short_udp->node_id) ==
+        (std::vector<FlowIndex> {*short_index}));
+    PFL_EXPECT(session.protocol_path_summary_flow_indices(kIdentityTreeIpContextMode, intermediate->node_id) ==
+        (std::vector<FlowIndex> {*deep_index}));
+}
+
 void expect_ip_context_tree_maps_outer_ipv6_without_decorating_terminal_ipv4() {
     CaptureSession session {};
     PFL_REQUIRE(session.open_capture(fixture_path("parsing/ip_encapsulation/06_ipv4_in_ipv6_udp.pcap")));
@@ -3704,6 +3794,7 @@ void run_protocol_path_tests() {
     expect_ip_context_tree_splits_outer_identity_without_changing_existing_modes();
     expect_ip_context_tree_maps_nested_levels_and_preserves_prefix_membership();
     expect_ip_context_tree_resolves_intermediate_and_descendant_membership_on_demand();
+    expect_ip_context_tree_terminal_membership_exhausts_context();
     expect_ip_context_tree_maps_outer_ipv6_without_decorating_terminal_ipv4();
     expect_ip_context_tree_empty_context_remains_available();
     expect_ip_context_tree_rejects_incomplete_retained_context();
