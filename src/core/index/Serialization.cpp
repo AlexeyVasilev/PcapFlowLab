@@ -5437,6 +5437,13 @@ bool validate_v16_flow_metadata(
     std::vector<bool> seen_ordinals(total_flow_count, false);
     std::unordered_map<ProtocolPathId, std::vector<std::uint32_t>> expected_membership {};
     expected_membership.reserve(metadata.connection_count());
+    struct FlowPathAggregate {
+        std::uint64_t flow_count {0};
+        std::uint64_t packet_count {0};
+        std::uint64_t original_byte_count {0};
+    };
+    std::unordered_map<ProtocolPathId, FlowPathAggregate> expected_path_aggregates {};
+    expected_path_aggregates.reserve(metadata.connection_count());
     expected_directory_packet_counts.reserve(metadata.connection_count() * 2U);
     const auto validate_rows = [&](const auto& rows) -> bool {
         for (const auto& row : rows) {
@@ -5459,6 +5466,16 @@ bool validate_v16_flow_metadata(
                     row.has_flow_b ? row.flow_b.original_byte_count : 0U, flow_original_bytes)) {
                 result.status = CaptureIndexV16MetadataTierReadStatus::metadata_semantic_inconsistency;
                 result.error_detail = "directional Flow aggregate counters overflow";
+                return false;
+            }
+            auto& aggregate = expected_path_aggregates[row.key.protocol_path_id];
+            if (!checked_add_u64(aggregate.flow_count, 1U, aggregate.flow_count) ||
+                !checked_add_u64(aggregate.packet_count, flow_packet_count, aggregate.packet_count) ||
+                !checked_add_u64(aggregate.original_byte_count, flow_original_bytes,
+                    aggregate.original_byte_count)) {
+                result.status = CaptureIndexV16MetadataTierReadStatus::metadata_semantic_inconsistency;
+                result.error_detail = "Flow metadata counters overflow for protocol path id " +
+                    std::to_string(row.key.protocol_path_id);
                 return false;
             }
             seen_ordinals[row.canonical_connection_ordinal] = true;
@@ -5516,6 +5533,35 @@ bool validate_v16_flow_metadata(
         result.status = CaptureIndexV16MetadataTierReadStatus::protocol_path_membership_semantic_inconsistency;
         result.error_detail = "protocol path membership rows do not match canonical metadata protocol path ownership";
         return false;
+    }
+    const auto& terminal_aggregates = fast_tier.protocol_path_display_statistics.terminal_path_aggregates;
+    if (expected_path_aggregates.size() != terminal_aggregates.size()) {
+        result.status = CaptureIndexV16MetadataTierReadStatus::metadata_semantic_inconsistency;
+        result.error_detail = "Flow metadata and protocol path terminal aggregates have different path sets";
+        return false;
+    }
+    for (const auto& row : terminal_aggregates) {
+        const auto it = expected_path_aggregates.find(row.protocol_path_id);
+        if (it == expected_path_aggregates.end()) {
+            result.status = CaptureIndexV16MetadataTierReadStatus::metadata_semantic_inconsistency;
+            result.error_detail = "protocol path terminal aggregate has no Flow metadata for path id " +
+                std::to_string(row.protocol_path_id);
+            return false;
+        }
+        const auto& expected = it->second;
+        const char* mismatching_metric = expected.flow_count != row.flow_count
+            ? "flow_count"
+            : expected.packet_count != row.packet_count
+                ? "packet_count"
+                : expected.original_byte_count != row.original_byte_count
+                    ? "original_byte_count" : nullptr;
+        if (mismatching_metric != nullptr) {
+            result.status = CaptureIndexV16MetadataTierReadStatus::metadata_semantic_inconsistency;
+            result.error_detail = "Flow metadata " + std::string(mismatching_metric) +
+                " does not match protocol path terminal aggregate for path id " +
+                std::to_string(row.protocol_path_id);
+            return false;
+        }
     }
     return true;
 }
