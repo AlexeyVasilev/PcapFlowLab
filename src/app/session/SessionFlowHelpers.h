@@ -218,6 +218,7 @@ CaptureProtocolPathSummary build_protocol_path_summary_with_ip_context(
     const ProtocolPathRegistry& path_registry,
     const NonTerminalIpContextRegistry& context_registry,
     const CaptureImportSettingsSnapshot& import_settings,
+    std::uint64_t whole_capture_packet_count,
     std::span<const CanonicalFlowMetadata> flows
 );
 CaptureProtocolPathSummary build_protocol_path_summary_with_ip_context(

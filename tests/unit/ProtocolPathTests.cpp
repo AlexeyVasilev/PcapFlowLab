@@ -1981,6 +1981,8 @@ void expect_ip_context_tree_resolves_intermediate_and_descendant_membership_on_d
     };
     add_flow(context_a_id, 200U);
     add_flow(context_b_id, 100U);
+    state.summary.packet_count = 2U;
+    state.packet_statistics.total_packet_count = 2U;
 
     const auto summary = session.protocol_path_summary(kIdentityTreeIpContextMode);
     PFL_REQUIRE(summary.status == ProtocolPathStatisticsStatus::ok);
@@ -2060,6 +2062,8 @@ void expect_ip_context_tree_terminal_membership_exhausts_context() {
     add_flow(native_path_id, kEmptyNonTerminalIpContextId);
     add_flow(short_tunnel_path_id, outer_context_id);
     add_flow(deep_tunnel_path_id, deep_context_id);
+    state.summary.packet_count = 3U;
+    state.packet_statistics.total_packet_count = 3U;
 
     const auto connections = session_detail::list_connections(state);
     PFL_REQUIRE(connections.size() == 3U);
@@ -2142,6 +2146,7 @@ void expect_ip_context_tree_maps_outer_ipv6_without_decorating_terminal_ipv4() {
 void expect_ip_context_tree_empty_context_remains_available() {
     CaptureSession session {};
     PFL_REQUIRE(session.open_capture(fixture_path("parsing/packet_byte_views/01_ethernet_ipv4_udp.pcap")));
+    PFL_EXPECT(session.unrecognized_packet_count() == 0U);
     const auto identity = session.protocol_path_summary(ProtocolPathStatisticsMode::identity_tree);
     const auto enriched = session.protocol_path_summary(kIdentityTreeIpContextMode);
     PFL_EXPECT(enriched.status == ProtocolPathStatisticsStatus::ok);
@@ -2152,6 +2157,8 @@ void expect_ip_context_tree_empty_context_remains_available() {
     for (std::size_t index = 0U; index < std::min(enriched.rows.size(), identity.rows.size()); ++index) {
         PFL_EXPECT(enriched.rows[index].path == identity.rows[index].path);
         PFL_EXPECT(enriched.rows[index].layer_text == identity.rows[index].layer_text);
+        PFL_EXPECT(enriched.rows[index].packet_percent == identity.rows[index].packet_percent);
+        PFL_EXPECT(enriched.rows[index].packet_count_text == identity.rows[index].packet_count_text);
     }
 }
 
@@ -2180,7 +2187,7 @@ void expect_ip_context_tree_rejects_incomplete_retained_context() {
                 .packet_count = 1U, .total_bytes = 64U},
         }};
         return session_detail::build_protocol_path_summary_with_ip_context(
-            path_registry, context_registry, CaptureImportSettingsSnapshot {}, flows);
+            path_registry, context_registry, CaptureImportSettingsSnapshot {}, 1U, flows);
     };
 
     for (const auto& summary : {
@@ -2505,6 +2512,59 @@ void expect_ip_context_tree_raw_index_parity_without_source_attachment() {
         "IPv4 [192.0.2.60 <-> 198.51.100.60]") != nullptr);
     PFL_EXPECT(find_context_stats_row(indexed_summary, "EthernetII -> IPv4",
         "IPv4 [192.0.2.61 <-> 198.51.100.61]") != nullptr);
+}
+
+void expect_ip_context_tree_packet_percent_includes_unrecognized_packets() {
+    const auto capture_path = write_temp_pcap(
+        "pfl_ip_context_tree_unrecognized_denominator.pcap",
+        make_classic_pcap({
+            {100U, make_ethernet_ipv4_tcp_packet(
+                ipv4(192, 0, 2, 10), ipv4(198, 51, 100, 20), 49152, 443)},
+            {200U, std::vector<std::uint8_t> {
+                0x00, 0x11, 0x22, 0x33, 0x44, 0x55,
+                0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb,
+                0x12, 0x34, 0xde, 0xad, 0xbe, 0xef,
+            }},
+        }));
+    const auto index_path = std::filesystem::temp_directory_path() /
+        "pfl_ip_context_tree_unrecognized_denominator.idx";
+    std::filesystem::remove(index_path);
+
+    CaptureProtocolPathSummary raw_summary {};
+    {
+        CaptureSession raw {};
+        PFL_REQUIRE(raw.open_capture(capture_path));
+        PFL_REQUIRE(raw.unrecognized_packet_count() == 1U);
+        PFL_REQUIRE(raw.list_flows().size() == 1U);
+        PFL_EXPECT(raw.summary().packet_count == 1U);
+        PFL_EXPECT(raw.state().packet_statistics.total_packet_count == 2U);
+        raw_summary = raw.protocol_path_summary(kIdentityTreeIpContextMode);
+        PFL_REQUIRE(raw.save_index(index_path));
+    }
+    PFL_REQUIRE(std::filesystem::remove(capture_path));
+
+    CaptureSession indexed {};
+    PFL_REQUIRE(indexed.load_index(index_path));
+    const auto indexed_summary = indexed.protocol_path_summary(kIdentityTreeIpContextMode);
+    const auto check_summary = [&](const CaptureProtocolPathSummary& summary) {
+        PFL_REQUIRE(summary.status == ProtocolPathStatisticsStatus::ok);
+        PFL_EXPECT(summary.total_flow_count == 1U);
+        PFL_EXPECT(summary.total_packet_count == 2U);
+        PFL_REQUIRE(summary.total_original_byte_count > 0U);
+        const auto* tcp = find_context_stats_row(summary, "EthernetII -> IPv4 -> TCP", "TCP");
+        PFL_REQUIRE(tcp != nullptr);
+        PFL_EXPECT(tcp->flow_count == 1U);
+        PFL_EXPECT(tcp->packet_count == 1U);
+        PFL_EXPECT(tcp->original_byte_count == summary.total_original_byte_count);
+        PFL_EXPECT(tcp->flow_percent == 100.0);
+        PFL_EXPECT(tcp->packet_percent == 50.0);
+        PFL_EXPECT(tcp->original_byte_percent == 100.0);
+        PFL_EXPECT(tcp->packet_count_text == "1 (50%)");
+    };
+    check_summary(raw_summary);
+    check_summary(indexed_summary);
+    PFL_EXPECT(session_detail::format_protocol_path_tree_text(indexed_summary) ==
+        session_detail::format_protocol_path_tree_text(raw_summary));
 }
 
 void expect_protocol_path_statistics_projection_does_not_require_membership() {
@@ -3806,6 +3866,7 @@ void run_protocol_path_tests() {
     expect_protocol_path_statistics_flow_membership_lookup();
     expect_protocol_path_statistics_survive_index_roundtrip();
     expect_ip_context_tree_raw_index_parity_without_source_attachment();
+    expect_ip_context_tree_packet_percent_includes_unrecognized_packets();
     expect_protocol_path_statistics_projection_does_not_require_membership();
     expect_storage_summary_counts_recognized_packets_and_protocol_paths();
     expect_frontend_protocol_path_statistics_are_loaded_by_mode();

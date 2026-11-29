@@ -3393,6 +3393,7 @@ CaptureProtocolPathSummary CaptureSession::protocol_path_summary(const ProtocolP
                 v16_storage_->fast_statistics_tier.protocol_path_registry,
                 v16_storage_->fast_statistics_tier.non_terminal_ip_context_registry,
                 v16_storage_->fast_statistics_tier.capture_import_settings,
+                v16_storage_->fast_statistics_tier.capture_statistics_snapshot.total_packet_count,
                 v16_storage_->flows)
             : session_detail::build_protocol_path_summary_from_display_statistics(
                 v16_storage_->fast_statistics_tier.protocol_path_registry,

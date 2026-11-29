@@ -2051,6 +2051,43 @@ void expect_statistics_report_ip_context_cli_raw_and_index() {
     PFL_EXPECT(!contains_text(ignored_index_report, "## Protocol Path Statistics - Identity Tree + IP Context"));
 }
 
+void expect_statistics_report_ip_context_packet_percent_includes_unrecognized_packets() {
+    const auto capture_path = write_temp_pcap(
+        "pfl_cli_context_unrecognized_denominator.pcap",
+        make_classic_pcap({
+            {100U, make_ethernet_ipv4_tcp_packet(
+                ipv4(192, 0, 2, 10), ipv4(198, 51, 100, 20), 49152, 443)},
+            {200U, unrecognized_ethernet_frame()},
+        }));
+    const auto index_path = std::filesystem::temp_directory_path() /
+        "pfl_cli_context_unrecognized_denominator.idx";
+    const auto report_path = std::filesystem::temp_directory_path() /
+        "pfl_cli_context_unrecognized_denominator.md";
+    std::filesystem::remove(index_path);
+    std::filesystem::remove(report_path);
+    {
+        CaptureSession session {};
+        PFL_REQUIRE(session.open_capture(capture_path));
+        PFL_REQUIRE(session.unrecognized_packet_count() == 1U);
+        PFL_REQUIRE(session.save_index(index_path));
+    }
+    PFL_REQUIRE(std::filesystem::remove(capture_path));
+
+    cli::SummaryCommandOptions options {};
+    options.input_path = index_path;
+    options.protocol_path_tree = true;
+    options.protocol_path_mode = kIdentityTreeIpContextMode;
+    options.out_statistics_markdown_path = report_path;
+    const auto result = cli::execute_summary_command(options);
+    PFL_REQUIRE(result.exit_code == 0);
+    PFL_EXPECT(contains_text(result.stdout_text, "Mode: Identity Tree + IP Context"));
+    PFL_EXPECT(contains_text(result.stdout_text, "1 (50%)"));
+    const auto report = read_text_file(report_path);
+    const auto section = report.rfind("## Protocol Path Statistics - Identity Tree + IP Context");
+    PFL_REQUIRE(section != std::string::npos);
+    PFL_EXPECT(contains_text(std::string_view {report}.substr(section), "1 (50%)"));
+}
+
 void expect_statistics_report_side_output_contracts() {
     const auto capture_path = build_extended_summary_capture_path();
     const auto markdown_path = std::filesystem::temp_directory_path() / "pfl_cli_statistics_report.md";
@@ -3045,6 +3082,7 @@ void run_cli_summary_tests() {
     expect_statistics_report_rendering_escaping_contracts();
     expect_statistics_report_protocol_path_selection_and_rendering();
     expect_statistics_report_ip_context_cli_raw_and_index();
+    expect_statistics_report_ip_context_packet_percent_includes_unrecognized_packets();
     expect_statistics_report_revision19_sections_render_in_markdown_and_html();
     expect_statistics_report_side_output_contracts();
     expect_settings_file_contracts();

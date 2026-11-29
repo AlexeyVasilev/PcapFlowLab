@@ -1332,6 +1332,7 @@ CaptureProtocolPathSummary build_context_protocol_path_summary(
     const ProtocolPathRegistry& path_registry,
     const NonTerminalIpContextRegistry& context_registry,
     const CaptureImportSettingsSnapshot& import_settings,
+    const std::uint64_t whole_capture_packet_count,
     VisitFlows&& visit_flows
 ) {
     CaptureProtocolPathSummary summary {.mode = ProtocolPathStatisticsMode::identity_tree_ip_context};
@@ -1340,6 +1341,7 @@ CaptureProtocolPathSummary build_context_protocol_path_summary(
         summary.status = ProtocolPathStatisticsStatus::non_terminal_ip_metadata_unavailable;
         return summary;
     }
+    summary.total_packet_count = whole_capture_packet_count;
 
     std::unordered_map<ContextPrefixStepKey, std::size_t, ContextPrefixStepKeyHash> node_by_step {};
     std::vector<ProtocolPathStatisticsAccumulatorNode> nodes {};
@@ -1387,7 +1389,6 @@ CaptureProtocolPathSummary build_context_protocol_path_summary(
         }
 
         ++summary.total_flow_count;
-        summary.total_packet_count += packets;
         summary.total_original_byte_count += bytes;
         std::size_t parent_index = std::numeric_limits<std::size_t>::max();
         context_index = 0U;
@@ -3946,6 +3947,7 @@ CaptureProtocolPathSummary build_protocol_path_summary(
             state.protocol_path_registry,
             state.non_terminal_ip_context_registry,
             state.capture_import_settings,
+            state.packet_statistics.total_packet_count,
             [&](auto&& visit) {
                 for (std::size_t index = 0; index < connections.size(); ++index) {
                     const auto& connection = connections[index];
@@ -3973,14 +3975,17 @@ CaptureProtocolPathSummary build_protocol_path_summary_with_ip_context(
     const ProtocolPathRegistry& path_registry,
     const NonTerminalIpContextRegistry& context_registry,
     const CaptureImportSettingsSnapshot& import_settings,
+    const std::uint64_t whole_capture_packet_count,
     const std::span<const CanonicalFlowMetadata> flows
 ) {
-    return build_context_protocol_path_summary(path_registry, context_registry, import_settings, [&](auto&& visit) {
-        for (const auto& flow : flows) {
-            visit(static_cast<FlowIndex>(flow.canonical_index), flow.protocol_path_id,
-                flow.non_terminal_ip_context_id, flow.packet_count, flow.total_bytes);
-        }
-    });
+    return build_context_protocol_path_summary(
+        path_registry, context_registry, import_settings, whole_capture_packet_count,
+        [&](auto&& visit) {
+            for (const auto& flow : flows) {
+                visit(static_cast<FlowIndex>(flow.canonical_index), flow.protocol_path_id,
+                    flow.non_terminal_ip_context_id, flow.packet_count, flow.total_bytes);
+            }
+        });
 }
 
 static CaptureProtocolPathSummary build_protocol_path_summary_with_ip_context(
@@ -3992,6 +3997,7 @@ static CaptureProtocolPathSummary build_protocol_path_summary_with_ip_context(
         fast_tier.protocol_path_registry,
         fast_tier.non_terminal_ip_context_registry,
         fast_tier.capture_import_settings,
+        fast_tier.capture_statistics_snapshot.total_packet_count,
         [&](auto&& visit) {
             const auto visit_row = [&](const auto& row) {
                 if (!row.has_flow_a || row.flow_a.packet_count == 0U) {
